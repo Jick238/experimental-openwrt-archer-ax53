@@ -7,6 +7,7 @@ followed by a 60-second pause. It reports:
 - uptime, available/anonymous/slab memory and OOM/allocstall deltas;
 - per-interface packet/error/drop deltas and optional ethtool hardware
   error/drop/underflow deltas (including the switch CPU port);
+- per-port PAUSE RX/TX, FCS and hardware egress-discard deltas;
 - ath11k RXDMA, REO and TCL/full/completion-related counters exposed by
   `soc_dp_stats` (firmware-internal counters may not all be available);
 - aggregate client retry/failure/drop totals without client MACs;

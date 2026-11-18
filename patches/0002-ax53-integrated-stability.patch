@@ -1,0 +1,1555 @@
+--- a/package/kernel/mac80211/Makefile
++++ b/package/kernel/mac80211/Makefile
+@@ -12,7 +12,7 @@
+ 
+ PKG_SOURCE_VERSION:=7.2
+ PKG_VERSION:=$(subst -,_,$(PKG_SOURCE_VERSION))
+-PKG_RELEASE:=3
++PKG_RELEASE:=4
+ PKG_LICENSE:=GPL-2.0-only
+ PKG_LICENSE_FILES:=COPYING
+ 
+--- /dev/null
++++ b/package/kernel/mac80211/patches/ath11k/952-ath11k-log-regulatory-event-identity.patch
+@@ -0,0 +1,24 @@
++--- a/drivers/net/wireless/ath/ath11k/wmi.c
+++++ b/drivers/net/wireless/ath/ath11k/wmi.c
++@@ -5309,6 +5309,10 @@ static int ath11k_pull_reg_chan_list_update_ev(struct ath11k_base *ab,
++ 	reg_info->phy_id = chan_list_event_hdr->phy_id;
++ 	reg_info->ctry_code = chan_list_event_hdr->country_id;
++ 	reg_info->reg_dmn_pair = chan_list_event_hdr->domain_code;
+++	ath11k_info(ab,
+++		    "reg event legacy: alpha2 %.*s phybitmap 0x%x country_id %u domain_code %u phy_id %u\n",
+++		    REG_ALPHA2_LEN, reg_info->alpha2, reg_info->phybitmap,
+++		    reg_info->ctry_code, reg_info->reg_dmn_pair, reg_info->phy_id);
++ 
++ 	ath11k_dbg(ab, ATH11K_DBG_WMI,
++ 		   "status_code %s",
++@@ -5553,6 +5553,10 @@ static int ath11k_pull_reg_chan_list_ext_update_ev(struct ath11k_base *ab,
++ 	reg_info->phy_id = ev->phy_id;
++ 	reg_info->ctry_code = ev->country_id;
++ 	reg_info->reg_dmn_pair = ev->domain_code;
+++	ath11k_info(ab,
+++		    "reg event extended: alpha2 %.*s phybitmap 0x%x country_id %u domain_code %u phy_id %u\n",
+++		    REG_ALPHA2_LEN, reg_info->alpha2, reg_info->phybitmap,
+++		    reg_info->ctry_code, reg_info->reg_dmn_pair, reg_info->phy_id);
++ 
++ 	ath11k_dbg(ab, ATH11K_DBG_WMI,
++ 		   "status_code %s",
+--- /dev/null
++++ b/package/kernel/mac80211/patches/ath11k/953-ath11k-reduce-rx-rings-experimental-256m.patch
+@@ -0,0 +1,26 @@
++Subject: ath11k: reduce RX buffer rings for experimental 256 MiB AX53 build
++
++Based on Yanko Yankulov's IPQ5018 / MR80X low-memory patch:
++https://github.com/yanko-yankulov/openwrt-mr80x/commit/ee7747f48999cae66e686d464dceaf838398309e
++
++Experimental build-wide limits, not a generally validated upstream change.
++AX53 runtime OOM is observed; RX buffer attribution is still a hypothesis.
++Reduced buffering may reduce throughput under bursts.
++
++--- a/drivers/net/wireless/ath/ath11k/dp.h
+++++ b/drivers/net/wireless/ath/ath11k/dp.h
++@@ -216,11 +216,11 @@
++ #define DP_REO_EXCEPTION_RING_SIZE	128
++ #define DP_REO_CMD_RING_SIZE		256
++ #define DP_REO_STATUS_RING_SIZE		2048
++-#define DP_RXDMA_BUF_RING_SIZE		4096
+++#define DP_RXDMA_BUF_RING_SIZE		512
++ #define DP_RXDMA_REFILL_RING_SIZE	2048
++ #define DP_RXDMA_ERR_DST_RING_SIZE	1024
++-#define DP_RXDMA_MON_STATUS_RING_SIZE	1024
++-#define DP_RXDMA_MONITOR_BUF_RING_SIZE	4096
+++#define DP_RXDMA_MON_STATUS_RING_SIZE	128
+++#define DP_RXDMA_MONITOR_BUF_RING_SIZE	128
++ #define DP_RXDMA_MONITOR_DST_RING_SIZE	2048
++ #define DP_RXDMA_MONITOR_DESC_RING_SIZE	4096
++ 
+--- /dev/null
++++ b/package/kernel/mac80211/patches/ath11k/954-ath11k-reduce-tx-monitor-pools-experimental-256m.patch
+@@ -0,0 +1,43 @@
++Subject: ath11k: further reduce TX completion and monitor pools for AX53
++
++Experimental build-wide limits for this private 256 MiB AX53 build.
++Must follow 953-ath11k-reduce-rx-rings-experimental-256m.patch.
++
++Small-buffer prior art: Ziyang Huang's OpenWrt PR #21495 reduces TX
++completion entries to 2048 and monitor destination entries to 128:
++https://github.com/openwrt/openwrt/pull/21495
++Use less aggressive 8192/512 entries here; also shrink the separately
++allocated monitor link-descriptor pool from 4096 to 1024 entries.
++
++DP_TX_IDR_SIZE and ATH11K_TX_COMPL_NEXT derive from DP_TX_COMP_RING_SIZE,
++as do the hardware completion ring and software tx_status allocation.
++Keep their capacities and wrap arithmetic consistent. Do not shrink
++DP_RXDMA_REFILL_RING_SIZE: it is passed as the RX filter buffer size in
++monitor configuration, not allocated as another refill queue here.
++
++This is not an upstream-validated configuration. Smaller pools can lose
++completion/monitor events or limit burst throughput. Compilation and
++on-device validation are intentionally deferred; retain patch 953 alone
++as the previously exercised fallback.
++
++--- a/drivers/net/wireless/ath/ath11k/dp.h
+++++ b/drivers/net/wireless/ath/ath11k/dp.h
++@@ -205,7 +205,7 @@
++ #define DP_WBM_RELEASE_RING_SIZE	64
++ #define DP_TCL_DATA_RING_SIZE		512
++ #define DP_TCL_DATA_RING_SIZE_WCN6750	2048
++-#define DP_TX_COMP_RING_SIZE		32768
+++#define DP_TX_COMP_RING_SIZE		8192
++ #define DP_TX_IDR_SIZE			DP_TX_COMP_RING_SIZE
++ #define DP_TCL_CMD_RING_SIZE		32
++ #define DP_TCL_STATUS_RING_SIZE		32
++@@ -221,8 +221,8 @@
++ #define DP_RXDMA_ERR_DST_RING_SIZE	1024
++ #define DP_RXDMA_MON_STATUS_RING_SIZE	128
++ #define DP_RXDMA_MONITOR_BUF_RING_SIZE	128
++-#define DP_RXDMA_MONITOR_DST_RING_SIZE	2048
++-#define DP_RXDMA_MONITOR_DESC_RING_SIZE	4096
+++#define DP_RXDMA_MONITOR_DST_RING_SIZE	512
+++#define DP_RXDMA_MONITOR_DESC_RING_SIZE	1024
++ 
++ #define DP_RX_RELEASE_RING_NUM	3
+--- /dev/null
++++ b/package/kernel/mac80211/patches/ath11k/955-wifi-ath11k-balance-wake-CE-on-non-suspend-chips.patch
+@@ -0,0 +1,57 @@
++From: Adriel Santos <adriel.turox@gmail.com>
++Subject: [PATCH] wifi: ath11k: only spare the wake CE on chips that can suspend
++
++The except_wake_irq pair skips ATH11K_PCI_CE_WAKE_IRQ (CE2) so that a
++chip suspended with WoW keeps its wakeup interrupt armed. That skip is
++unconditional, but suspend itself is not: ath11k_core_suspend() refuses
++outright on any chip with !hw_params.supports_suspend, which includes
++both AHB-attached users of these helpers (wcn6750 and qcn6122).
++
++On those chips the asymmetry is a bug. The firmware crash path tears
++interrupts down with ath11k_hif_ce_irq_disable() - the except-wake
++disable, which leaves CE2 untouched - while the recovery path re-enables
++through ath11k_pcic_ce_irqs_enable(), which takes every CE. CE2 then
++gets an enable_irq() at depth zero on every single recovery:
++
++  Unbalanced enable for IRQ 67
++  WARNING: CPU: 0 PID: 12 at kernel/irq/manage.c:801 __enable_irq+0x4c/0x80
++  Workqueue: ath11k_wq ath11k_core_restart [ath11k]
++
++Observed 22 times across a 24-cycle crash/recover soak on IPQ5018 +
++QCN6122, once per QCN6122 recovery.
++
++Skip the wake CE only when the chip can actually suspend. Chips with
++supports_suspend keep the current behaviour exactly; chips that can
++never suspend get the symmetric all-CE semantics their recovery path
++already assumes.
++
++Signed-off-by: Adriel Santos <adriel.turox@gmail.com>
++---
++--- a/drivers/net/wireless/ath/ath11k/pcic.c
++@@ -844,8 +844,11 @@ void ath11k_pci_enable_ce_irqs_except_wa
++ 	int i;
++ 
++ 	for (i = 0; i < ab->hw_params.ce_count; i++) {
++-		if (ath11k_ce_get_attr_flags(ab, i) & CE_ATTR_DIS_INTR ||
++-		    i == ATH11K_PCI_CE_WAKE_IRQ)
+++		if (ath11k_ce_get_attr_flags(ab, i) & CE_ATTR_DIS_INTR)
+++			continue;
+++		/* only a chip that can suspend needs its wake CE left armed */
+++		if (ab->hw_params.supports_suspend &&
+++		    i == ATH11K_PCI_CE_WAKE_IRQ)
++ 			continue;
++ 		ath11k_pcic_ce_irq_enable(ab, i);
++ 	}
++@@ -862,8 +865,10 @@ void ath11k_pci_disable_ce_irqs_except_w
++ 		ce_pipe = &ab->ce.ce_pipe[i];
++ 		irq_idx = ATH11K_PCI_IRQ_CE0_OFFSET + i;
++ 
++-		if (ath11k_ce_get_attr_flags(ab, i) & CE_ATTR_DIS_INTR ||
++-		    i == ATH11K_PCI_CE_WAKE_IRQ)
+++		if (ath11k_ce_get_attr_flags(ab, i) & CE_ATTR_DIS_INTR)
+++			continue;
+++		if (ab->hw_params.supports_suspend &&
+++		    i == ATH11K_PCI_CE_WAKE_IRQ)
++ 			continue;
++ 
++ 		disable_irq_nosync(ab->irq_num[irq_idx]);
+--- /dev/null
++++ b/package/kernel/mac80211/patches/subsys/400-wifi-mac80211-defer-ap-side-ft-key-upload.patch
+@@ -0,0 +1,192 @@
++From: Andrea Covelli <andcov23@gmail.com>
++Date: Wed, 2 Sep 2026 12:00:00 +0200
++Subject: [PATCH] wifi: mac80211: defer AP-side FT key upload until association
++
++During an AP-side Fast Transition, hostapd may install the PTK after
++creating a station entry but before marking it associated. The ASSOC gate
++in ieee80211_add_key() rejects the request with -ENOENT, producing:
++
++  nl80211: kernel reports: key addition failed
++
++Userspace may retry after association, but this race can instead break
++the roam, particularly with PMF.
++
++Accept pre-association pairwise keys on AP and AP_VLAN interfaces once
++the station exists, but only when mac80211 is allowed to fall back to
++software crypto. Mark only those keys as deferred, keep them in
++mac80211 using the normal software fallback, and scan the station's PTK
++slots to upload the marked keys after the driver's AUTH-to-ASSOC state
++transition succeeds. If hardware upload fails, the keys remain usable
++through software crypto.
++
++Before uploading a deferred key, refresh its RX_MGMT and SPP_AMSDU flags
++from the station's association parameters. These capabilities may not
++have been known when the key was installed. Drivers need RX_MGMT to
++select appropriate PMF handling, and software CCMP/GCMP uses SPP_AMSDU
++when constructing authenticated data. Compute the final flags locally and
++store them with WRITE_ONCE() so the refresh does not expose a temporary
++cleared state to RX/TX readers of an already-published key.
++
++Drivers advertising SW_CRYPTO_CONTROL remain subject to the association
++gate. For those drivers, only a return value of 1 from set_key() permits
++software crypto, and skipping the callback cannot provide that permission.
++
++Some drivers could handle set_key() before association, but outside the
++EPP-specific NL80211_EXT_FEATURE_ASSOC_FRAME_ENCRYPTION opt-in mac80211
++has no general readiness contract for an ordinary AP-side FT PTK. mt7915
++rejects key installation until wcid->sta is set during AUTH-to-ASSOC, and
++wlcore allocates its AP firmware link during that transition. The deferred
++path therefore does not call drivers before ASSOC.
++
++EPP peers are excluded from this deferral because EPP requires the PTK
++to be available before association to encrypt and decrypt
++(Re)Association Request and Response frames.
++
++Fixes: 1626e0fa740d ("mac80211: fix FT roaming")
++Link: https://github.com/openwrt/openwrt/pull/23181
++Link: https://lore.kernel.org/r/20260905174744.1434165-1-andcov23@gmail.com/
++Signed-off-by: Andrea Covelli <andcov23@gmail.com>
++---
++ net/mac80211/cfg.c      |   22 +++++++++++++++++++---
++ net/mac80211/key.c      |   43 +++++++++++++++++++++++++++++++++++++++++++
++ net/mac80211/key.h      |    4 ++++
++ net/mac80211/sta_info.c |    1 +
++ 4 files changed, 67 insertions(+), 3 deletions(-)
++
++--- a/net/mac80211/cfg.c
+++++ b/net/mac80211/cfg.c
++@@ -666,7 +666,15 @@ static int ieee80211_add_key(struct wiph
++ 		key->conf.flags |= IEEE80211_KEY_FLAG_NO_AUTO_TX;
++ 
++ 	if (mac_addr) {
+++		bool defer_hw_upload;
+++
++ 		sta = sta_info_get_bss(sdata, mac_addr);
+++		defer_hw_upload =
+++			sta && pairwise && !sta->sta.epp_peer &&
+++			!test_sta_flag(sta, WLAN_STA_ASSOC) &&
+++			(sdata->vif.type == NL80211_IFTYPE_AP ||
+++			 sdata->vif.type == NL80211_IFTYPE_AP_VLAN) &&
+++			!ieee80211_hw_check(&local->hw, SW_CRYPTO_CONTROL);
++ 		/*
++ 		 * The ASSOC test makes sure the driver is ready to
++ 		 * receive the key. When wpa_supplicant has roamed
++@@ -681,14 +689,22 @@ static int ieee80211_add_key(struct wiph
++ 		 * If (re)association frame encryption support is not present,
++ 		 * cfg80211 will not allow key installation in non‑AP STA mode.
++ 		 *
++-		 * TODO: accept the key if we have a station entry and
++-		 *	 add it to the device after the station associates.
+++		 * AP-side FT may also install a pairwise key before the
+++		 * station is associated. If automatic software fallback is
+++		 * allowed, keep it in mac80211 and upload it after the station
+++		 * reaches ASSOC. Drivers with SW_CRYPTO_CONTROL cannot use this
+++		 * path since only their set_key() return value can permit
+++		 * software crypto.
++ 		 */
++ 		if (!sta || (!sta->sta.epp_peer &&
++-			     !test_sta_flag(sta, WLAN_STA_ASSOC))) {
+++			     !test_sta_flag(sta, WLAN_STA_ASSOC) &&
+++			     !defer_hw_upload)) {
++ 			ieee80211_key_free_unused(key);
++ 			return -ENOENT;
++ 		}
+++
+++		if (defer_hw_upload)
+++			key->flags |= KEY_FLAG_DEFERRED_HW_UPLOAD;
++ 	}
++ 
++ 	switch (sdata->vif.type) {
++--- a/net/mac80211/key.c
+++++ b/net/mac80211/key.c
++@@ -144,6 +144,14 @@ static int ieee80211_key_enable_hw_accel
++ 		return -EINVAL;
++ 	}
++ 
+++	if (key->flags & KEY_FLAG_DEFERRED_HW_UPLOAD) {
+++		/*
+++		 * Deferred keys allow automatic software fallback. Keep ret at
+++		 * -EOPNOTSUPP until the station is ready for hardware upload.
+++		 */
+++		goto out_unsupported;
+++	}
+++
++ 	if (!key->local->ops->set_key)
++ 		goto out_unsupported;
++ 
++@@ -997,6 +1005,41 @@ void ieee80211_reenable_keys(struct ieee
++ 	}
++ }
++ 
+++void ieee80211_upload_deferred_sta_keys(struct sta_info *sta)
+++{
+++	struct ieee80211_local *local = sta->local;
+++	struct ieee80211_key *key;
+++	u16 flags;
+++	int i, ret;
+++
+++	lockdep_assert_wiphy(local->hw.wiphy);
+++
+++	for (i = 0; i < ARRAY_SIZE(sta->ptk); i++) {
+++		key = wiphy_dereference(local->hw.wiphy, sta->ptk[i]);
+++		if (!key || !(key->flags & KEY_FLAG_DEFERRED_HW_UPLOAD))
+++			continue;
+++
+++		/*
+++		 * Capabilities may have changed since key installation.
+++		 * Avoid exposing temporarily cleared flags to RX/TX.
+++		 */
+++		flags = key->conf.flags & ~(IEEE80211_KEY_FLAG_RX_MGMT |
+++					    IEEE80211_KEY_FLAG_SPP_AMSDU);
+++		if (test_sta_flag(sta, WLAN_STA_MFP))
+++			flags |= IEEE80211_KEY_FLAG_RX_MGMT;
+++		if (sta->sta.spp_amsdu)
+++			flags |= IEEE80211_KEY_FLAG_SPP_AMSDU;
+++		WRITE_ONCE(key->conf.flags, flags);
+++
+++		key->flags &= ~KEY_FLAG_DEFERRED_HW_UPLOAD;
+++		ret = ieee80211_key_enable_hw_accel(key);
+++		if (ret)
+++			sdata_err(key->sdata,
+++				  "failed to enable deferred key (%d, %pM): %d\n",
+++				  key->conf.keyidx, sta->sta.addr, ret);
+++	}
+++}
+++
++ static void
++ ieee80211_key_iter(struct ieee80211_hw *hw,
++ 		   struct ieee80211_vif *vif,
++--- a/net/mac80211/key.h
+++++ b/net/mac80211/key.h
++@@ -32,10 +32,13 @@ struct sta_info;
++  * @KEY_FLAG_UPLOADED_TO_HARDWARE: Indicates that this key is present
++  *	in the hardware for TX crypto hardware acceleration.
++  * @KEY_FLAG_TAINTED: Key is tainted and packets should be dropped.
+++ * @KEY_FLAG_DEFERRED_HW_UPLOAD: Key upload is deferred until the station
+++ *	is associated.
++  */
++ enum ieee80211_internal_key_flags {
++ 	KEY_FLAG_UPLOADED_TO_HARDWARE	= BIT(0),
++ 	KEY_FLAG_TAINTED		= BIT(1),
+++	KEY_FLAG_DEFERRED_HW_UPLOAD	= BIT(2),
++ };
++ 
++ enum ieee80211_internal_tkip_state {
++@@ -165,6 +168,7 @@ void ieee80211_free_keys(struct ieee8021
++ 			 bool force_synchronize);
++ void ieee80211_free_sta_keys(struct ieee80211_local *local,
++ 			     struct sta_info *sta);
+++void ieee80211_upload_deferred_sta_keys(struct sta_info *sta);
++ void ieee80211_reenable_keys(struct ieee80211_sub_if_data *sdata);
++ int ieee80211_key_switch_links(struct ieee80211_sub_if_data *sdata,
++ 			       unsigned long del_links_mask,
++--- a/net/mac80211/sta_info.c
+++++ b/net/mac80211/sta_info.c
++@@ -1474,6 +1474,7 @@ static int _sta_info_move_state(struct s
++ 	case IEEE80211_STA_ASSOC:
++ 		if (sta->sta_state == IEEE80211_STA_AUTH) {
++ 			set_bit(WLAN_STA_ASSOC, &sta->_flags);
+++			ieee80211_upload_deferred_sta_keys(sta);
++ 			sta->assoc_at = ktime_get_boottime_ns();
++ 			if (recalc) {
++ 				ieee80211_recalc_min_chandef(sta->sdata, -1);
+--- /dev/null
++++ b/target/linux/generic/pending-6.18/798-01-net-dsa-realtek-rtl8365mb-use-IVL-in-VLAN-0.patch
+@@ -0,0 +1,103 @@
++From: Stijn Cleynhens <stijncleynhens@gmail.com>
++Subject: [PATCH net 1/2] net: dsa: realtek: rtl8365mb: use IVL in VLAN 0
++
++DSA installs the FDB and MDB entries of standalone ports and of
++VLAN-unaware bridges with VID 0, and the driver writes them with
++Independent VLAN Learning. No bridge VLAN sets up the VLAN4k entry of
++VID 0 though, and it defaults to Shared VLAN Learning, so the switch
++looks up and learns frames classified to VID 0 by FID. Lookups never hit
++the IVL-keyed static entries, and a learned entry for the same MAC sits
++alongside the static one.
++
++Set up VID 0 with IVL, like every other VLAN the driver programs.
++
++On its own this has no visible effect: standalone ports do not learn and
++the driver does not control host flooding, so the unused static entries
++only meant that traffic was flooded to the CPU. The next patch, which
++moves VLAN-unaware bridges onto VID 0, depends on it.
++
++Fixes: 336e3e4a1ab3 ("net: dsa: realtek: rtl8365mb: add FDB support")
++Signed-off-by: Stijn Cleynhens <stijncleynhens@gmail.com>
++---
++ drivers/net/dsa/realtek/rtl8365mb_main.c |  8 ++++++
++ drivers/net/dsa/realtek/rtl8365mb_vlan.c | 31 ++++++++++++++++++++++++
++ drivers/net/dsa/realtek/rtl8365mb_vlan.h |  1 +
++ 3 files changed, 40 insertions(+)
++
++diff --git a/drivers/net/dsa/realtek/rtl8365mb_main.c b/drivers/net/dsa/realtek/rtl8365mb_main.c
++index da06f952a..b90e46c16 100644
++--- a/drivers/net/dsa/realtek/rtl8365mb_main.c
+++++ b/drivers/net/dsa/realtek/rtl8365mb_main.c
++@@ -2232,6 +2232,14 @@ static int rtl8365mb_vlan_setup(struct dsa_switch *ds)
++ 		}
++ 	}
++ 
+++	mutex_lock(&priv->vlan_lock);
+++	ret = rtl8365mb_vlan_4k_setup_neutral(priv);
+++	mutex_unlock(&priv->vlan_lock);
+++	if (ret) {
+++		dev_err(priv->dev, "Failed to set up VLAN 0\n");
+++		return ret;
+++	}
+++
++ 	/* VLAN is always enabled. */
++ 	ret = regmap_update_bits(priv->map, RTL8365MB_VLAN_CTRL_REG,
++ 				 RTL8365MB_VLAN_CTRL_EN_MASK,
++diff --git a/drivers/net/dsa/realtek/rtl8365mb_vlan.c b/drivers/net/dsa/realtek/rtl8365mb_vlan.c
++index 8d49ffadc..58948e76f 100644
++--- a/drivers/net/dsa/realtek/rtl8365mb_vlan.c
+++++ b/drivers/net/dsa/realtek/rtl8365mb_vlan.c
++@@ -322,6 +322,37 @@ rtl8365mb_vlan_4k_port_set(struct dsa_switch *ds, int port,
++ 	return 0;
++ }
++ 
+++/*
+++ * rtl8365mb_vlan_4k_setup_neutral() - Use IVL in the neutral VLAN
+++ * @priv: realtek_priv pointer
+++ *
+++ * Untagged frames of standalone ports and of ports in a VLAN-unaware bridge
+++ * are classified to VID 0, the VID of the neutral PVID. No bridge VLAN sets
+++ * up its VLAN4k entry, which by default uses Shared VLAN Learning, so the
+++ * switch would learn these frames by FID while the driver installs its FDB
+++ * and MDB entries for VID 0 with Independent VLAN Learning. Use IVL in VID 0
+++ * as in every other VLAN.
+++ *
+++ * Context: Can sleep. Must be called with &priv->vlan_lock held.
+++ * Takes and releases &priv->map_lock.
+++ * Return: 0 on success, or a negative error code on failure.
+++ */
+++int rtl8365mb_vlan_4k_setup_neutral(struct realtek_priv *priv)
+++{
+++	struct rtl8365mb_vlan4k vlan4k = {0};
+++	int ret;
+++
+++	lockdep_assert_held(&priv->vlan_lock);
+++
+++	ret = rtl8365mb_vlan_4k_read(priv, 0, &vlan4k);
+++	if (ret)
+++		return ret;
+++
+++	vlan4k.ivl_en = true;
+++
+++	return rtl8365mb_vlan_4k_write(priv, &vlan4k);
+++}
+++
++ /*
++  * rtl8365mb_vlan_4k_port_add() - Add a port to a VLAN 4K table entry
++  * @ds: dsa switch instance
++diff --git a/drivers/net/dsa/realtek/rtl8365mb_vlan.h b/drivers/net/dsa/realtek/rtl8365mb_vlan.h
++index 27a526b61..809034009 100644
++--- a/drivers/net/dsa/realtek/rtl8365mb_vlan.h
+++++ b/drivers/net/dsa/realtek/rtl8365mb_vlan.h
++@@ -28,6 +28,7 @@ int
++ rtl8365mb_vlan_port_set_framefilter(struct realtek_priv *priv,
++ 				    int port,
++ 				    enum rtl8365mb_frame_ingress frame_type);
+++int rtl8365mb_vlan_4k_setup_neutral(struct realtek_priv *priv);
++ int rtl8365mb_vlan_4k_port_add(struct dsa_switch *ds, int port,
++ 			       const struct switchdev_obj_port_vlan *vlan,
++ 			       struct netlink_ext_ack *extack);
++-- 
++2.56.0
++
++
+--- /dev/null
++++ b/target/linux/generic/pending-6.18/798-02-net-dsa-realtek-rtl8365mb-keep-neutral-PVID.patch
+@@ -0,0 +1,347 @@
++From: Stijn Cleynhens <stijncleynhens@gmail.com>
++Subject: [PATCH net 2/2] net: dsa: realtek: rtl8365mb: keep the neutral PVID in VLAN-unaware bridges
++
++The switch looks up its forwarding database by the VLAN that it
++classifies a frame to, and untagged frames are classified to the port
++PVID. With configure_vlan_while_not_filtering, the bridge PVID is
++programmed into the port also while the bridge is VLAN-unaware, so
++untagged frames of such a bridge are looked up in VLAN 1. DSA however
++installs the FDB and MDB entries of a VLAN-unaware bridge with VID 0,
++so these entries never match a lookup.
++
++This breaks assisted learning on the CPU port: when a station that was
++first learned behind a user port moves behind the CPU port (e.g. a
++wireless client roaming between access points), the static entry that
++DSA installs for it on the CPU port does not override the learned one,
++and unicast to the station is dropped as a hairpin until the learned
++entry ages out. Clients that need a DHCP reply in that window do not
++get one.
++
++Keep the PVID requested by the bridge per port and only program it
++while the port filters VLANs. Otherwise keep the neutral PVID (VLANMC
++index 0, VID 0) that standalone ports already use, so that untagged
++frames are classified to the VID of the bridge entries. Commit the PVID
++again when VLAN filtering is toggled.
++
++This only covers untagged frames. Tagged frames in a VLAN-unaware bridge
++are still classified by their tag, so a tagged station that roams keeps
++hitting the stale learned entry until it ages out, as before. Fixing
++that would need the switch to ignore the C-tag on ingress of these
++ports, which is left for a separate change.
++
++Fixes: 336e3e4a1ab3 ("net: dsa: realtek: rtl8365mb: add FDB support")
++Signed-off-by: Stijn Cleynhens <stijncleynhens@gmail.com>
++---
++ drivers/net/dsa/realtek/rtl8365mb_main.c | 139 +++++++++++++++--------
++ drivers/net/dsa/realtek/rtl8365mb_vlan.c |   9 +-
++ drivers/net/dsa/realtek/rtl8365mb_vlan.h |   3 +-
++ 3 files changed, 101 insertions(+), 50 deletions(-)
++
++diff --git a/drivers/net/dsa/realtek/rtl8365mb_main.c b/drivers/net/dsa/realtek/rtl8365mb_main.c
++index b90e46c16..a7db267bc 100644
++--- a/drivers/net/dsa/realtek/rtl8365mb_main.c
+++++ b/drivers/net/dsa/realtek/rtl8365mb_main.c
++@@ -838,6 +838,8 @@ struct rtl8365mb_cpu {
++  *         access via rtl8365mb_get_stats64
++  * @stats_lock: protect the stats structure during read/update
++  * @mib_work: delayed work for polling MIB counters
+++ * @bridge_pvid: PVID requested by the bridge, 0 if none. Only programmed
+++ *               while the port filters VLANs. Protected by vlan_lock.
++  */
++ struct rtl8365mb_port {
++ 	struct realtek_priv *priv;
++@@ -845,6 +847,7 @@ struct rtl8365mb_port {
++ 	struct rtnl_link_stats64 stats;
++ 	spinlock_t stats_lock;
++ 	struct delayed_work mib_work;
+++	u16 bridge_pvid;
++ };
++ 
++ /**
++@@ -2004,6 +2007,41 @@ rtl8365mb_port_set_vlan_egress_mode(struct realtek_priv *priv, int port,
++ 			RTL8365MB_PORT_MISC_CFG_VLAN_EGRESS_MODE_MASK, val);
++ }
++ 
+++/* Program the PVID that the port should use for untagged frames: the PVID of
+++ * the bridge while the port filters VLANs, and the neutral PVID (VID 0)
+++ * otherwise. A VLAN-unaware bridge, like a standalone port, gets its FDB and
+++ * MDB entries with VID 0 from DSA. As the switch looks up its forwarding
+++ * database by the VLAN that it classifies a frame to, a bridge PVID would make
+++ * those entries miss every lookup.
+++ */
+++static int rtl8365mb_port_commit_pvid(struct dsa_switch *ds, int port,
+++				      bool vlan_filtering,
+++				      struct netlink_ext_ack *extack)
+++{
+++	struct realtek_priv *priv = ds->priv;
+++	struct rtl8365mb *mb = priv->chip_data;
+++	u16 hw_pvid, pvid = 0;
+++	int ret;
+++
+++	lockdep_assert_held(&priv->vlan_lock);
+++
+++	if (vlan_filtering)
+++		pvid = mb->ports[port].bridge_pvid;
+++
+++	ret = rtl8365mb_vlan_port_get_pvid(priv, port, &hw_pvid);
+++	if (ret)
+++		return ret;
+++
+++	if (pvid == hw_pvid)
+++		return 0;
+++
+++	if (pvid)
+++		return rtl8365mb_vlan_pvid_port_set(ds, port, pvid, extack);
+++
+++	return rtl8365mb_vlan_pvid_port_clear(ds, port, hw_pvid,
+++					      vlan_filtering);
+++}
+++
++ static int rtl8365mb_port_vlan_filtering(struct dsa_switch *ds, int port,
++ 					 bool vlan_filtering,
++ 					 struct netlink_ext_ack *extack)
++@@ -2011,35 +2049,29 @@ static int rtl8365mb_port_vlan_filtering(struct dsa_switch *ds, int port,
++ 	enum rtl8365mb_frame_ingress accepted_frame, prev_accepted_frame;
++ 	enum rtl8365mb_vlan_egress_mode mode;
++ 	struct realtek_priv *priv = ds->priv;
+++	struct rtl8365mb *mb = priv->chip_data;
++ 	u32 configured_ports = 0;
++ 	struct dsa_port *dp;
++-	u16 pvid_vid;
++ 	int ret;
++ 
++ 	dev_dbg(priv->dev, "port %d: %s VLAN filtering\n", port,
++ 		vlan_filtering ? "enable" : "disable");
++ 
+++	mutex_lock(&priv->vlan_lock);
+++
++ 	ret = rtl8365mb_vlan_port_get_framefilter(priv, port,
++ 						  &prev_accepted_frame);
++ 	if (ret) {
++ 		NL_SET_ERR_MSG_MOD(extack,
++ 				   "Failed to get current framefilter");
++-		return ret;
+++		goto out_unlock;
++ 	}
++ 
++ 	/* While filtering, only accepts untagged frames if PVID is enabled */
++-	if (vlan_filtering) {
++-		ret = rtl8365mb_vlan_port_get_pvid(priv, port, &pvid_vid);
++-		if (ret)
++-			return ret;
++-
++-		if (pvid_vid)
++-			accepted_frame = RTL8365MB_FRAME_TYPE_ANY_FRAME;
++-		else
++-			accepted_frame = RTL8365MB_FRAME_TYPE_TAGGED_ONLY;
++-	} else {
+++	if (vlan_filtering && !mb->ports[port].bridge_pvid)
+++		accepted_frame = RTL8365MB_FRAME_TYPE_TAGGED_ONLY;
+++	else
++ 		accepted_frame = RTL8365MB_FRAME_TYPE_ANY_FRAME;
++-	}
++ 
++ 	/* When vlan filter is enable/disabled in a bridge, this function is
++ 	 * called for all member ports. We need to enable/disable ingress
++@@ -2047,7 +2079,7 @@ static int rtl8365mb_port_vlan_filtering(struct dsa_switch *ds, int port,
++ 	 */
++ 	ret = rtl8365mb_port_set_ingress_filtering(priv, port, vlan_filtering);
++ 	if (ret)
++-		return ret;
+++		goto out_unlock;
++ 
++ 	/* However, we also enable/disable egress filtering because the switch
++ 	 * still consider the egress interface VLAN membership to forward the
++@@ -2083,12 +2115,18 @@ static int rtl8365mb_port_vlan_filtering(struct dsa_switch *ds, int port,
++ 	else
++ 		mode = RTL8365MB_VLAN_EGRESS_MODE_REAL_KEEP;
++ 
++-	ret = rtl8365mb_port_set_vlan_egress_mode(priv, port, mode);
+++	ret = rtl8365mb_port_commit_pvid(ds, port, vlan_filtering, extack);
++ 	if (ret)
++ 		goto undo_set_framefilter;
++ 
++-	return ret;
+++	ret = rtl8365mb_port_set_vlan_egress_mode(priv, port, mode);
+++	if (ret)
+++		goto undo_commit_pvid;
+++
+++	goto out_unlock;
++ 
+++undo_commit_pvid:
+++	(void)rtl8365mb_port_commit_pvid(ds, port, !vlan_filtering, NULL);
++ undo_set_framefilter:
++ 	if (prev_accepted_frame != accepted_frame)
++ 		rtl8365mb_vlan_port_set_framefilter(priv, port,
++@@ -2111,6 +2149,8 @@ static int rtl8365mb_port_vlan_filtering(struct dsa_switch *ds, int port,
++ 
++ 	rtl8365mb_port_set_ingress_filtering(priv, port, !vlan_filtering);
++ 
+++out_unlock:
+++	mutex_unlock(&priv->vlan_lock);
++ 	return ret;
++ }
++ 
++@@ -2120,8 +2160,10 @@ static int rtl8365mb_port_vlan_add(struct dsa_switch *ds, int port,
++ {
++ 	bool untagged = !!(vlan->flags & BRIDGE_VLAN_INFO_UNTAGGED);
++ 	bool pvid = !!(vlan->flags & BRIDGE_VLAN_INFO_PVID);
++-	u16 pvid_vid;
++ 	struct realtek_priv *priv = ds->priv;
+++	struct rtl8365mb *mb = priv->chip_data;
+++	u16 prev_bridge_pvid, *bridge_pvid;
+++	bool vlan_filtering;
++ 	int ret;
++ 
++ 	dev_dbg(priv->dev, "add VLAN %d on port %d, %s, %s\n",
++@@ -2137,41 +2179,33 @@ static int rtl8365mb_port_vlan_add(struct dsa_switch *ds, int port,
++ 
++ 	mutex_lock(&priv->vlan_lock);
++ 
++-	ret = rtl8365mb_vlan_port_get_pvid(priv, port, &pvid_vid);
++-	if (ret)
++-		goto out_unlock;
+++	vlan_filtering = dsa_port_is_vlan_filtering(dsa_to_port(ds, port));
+++	bridge_pvid = &mb->ports[port].bridge_pvid;
++ 
++-	/* Set PVID if needed */
++-	if (pvid) {
++-		ret = rtl8365mb_vlan_pvid_port_set(ds, port, vlan->vid,
++-						   extack);
++-		if (ret)
++-			goto out_unlock;
++-	} else {
++-		/* or try to unset it if not */
++-		ret = rtl8365mb_vlan_pvid_port_clear(ds, port, vlan->vid);
++-		if (ret)
++-			goto out_unlock;
++-	}
+++	/* Set PVID if needed, or unset it if this VLAN was the PVID */
+++	prev_bridge_pvid = *bridge_pvid;
+++	if (pvid)
+++		*bridge_pvid = vlan->vid;
+++	else if (*bridge_pvid == vlan->vid)
+++		*bridge_pvid = 0;
+++
+++	ret = rtl8365mb_port_commit_pvid(ds, port, vlan_filtering, extack);
+++	if (ret)
+++		goto undo_bridge_pvid;
++ 
++ 	/* add port to vlan4k. It knows nothing about PVID */
++ 	ret = rtl8365mb_vlan_4k_port_add(ds, port, vlan, extack);
++ 	if (ret)
++-		goto undo_set_pvid;
+++		goto undo_commit_pvid;
++ 
++-	ret = 0;
++ 	goto out_unlock;
++ 
++-undo_set_pvid:
++-	/* undo the pvid definition */
++-	if (pvid != (pvid_vid == vlan->vid)) {
++-		if (pvid_vid)
++-			(void)rtl8365mb_vlan_pvid_port_set(ds, port, pvid_vid,
++-							   NULL);
++-		else
++-			(void)rtl8365mb_vlan_pvid_port_clear(ds, port,
++-							     vlan->vid);
++-	}
+++undo_commit_pvid:
+++	*bridge_pvid = prev_bridge_pvid;
+++	(void)rtl8365mb_port_commit_pvid(ds, port, vlan_filtering, NULL);
+++	goto out_unlock;
+++undo_bridge_pvid:
+++	*bridge_pvid = prev_bridge_pvid;
++ out_unlock:
++ 	mutex_unlock(&priv->vlan_lock);
++ 	return ret;
++@@ -2183,6 +2217,9 @@ static int rtl8365mb_port_vlan_del(struct dsa_switch *ds, int port,
++ 	bool untagged = !!(vlan->flags & BRIDGE_VLAN_INFO_UNTAGGED);
++ 	bool pvid = !!(vlan->flags & BRIDGE_VLAN_INFO_PVID);
++ 	struct realtek_priv *priv = ds->priv;
+++	struct rtl8365mb *mb = priv->chip_data;
+++	u16 prev_bridge_pvid, *bridge_pvid;
+++	bool vlan_filtering;
++ 	int ret;
++ 
++ 	dev_dbg(priv->dev, "del VLAN %d on port %d, %s, %s\n",
++@@ -2193,10 +2230,20 @@ static int rtl8365mb_port_vlan_del(struct dsa_switch *ds, int port,
++ 	if (vlan->vid == 0)
++ 		return -EOPNOTSUPP;
++ 
+++	vlan_filtering = dsa_port_is_vlan_filtering(dsa_to_port(ds, port));
+++	bridge_pvid = &mb->ports[port].bridge_pvid;
+++
++ 	mutex_lock(&priv->vlan_lock);
++-	ret = rtl8365mb_vlan_pvid_port_clear(ds, port, vlan->vid);
++-	if (ret)
+++	prev_bridge_pvid = *bridge_pvid;
+++	if (*bridge_pvid == vlan->vid)
+++		*bridge_pvid = 0;
+++
+++	ret = rtl8365mb_port_commit_pvid(ds, port, vlan_filtering, NULL);
+++	if (ret) {
+++		/* keep the state in line with the PVID still in hardware */
+++		*bridge_pvid = prev_bridge_pvid;
++ 		goto out_unlock;
+++	}
++ 
++ 	ret = rtl8365mb_vlan_4k_port_del(ds, port, vlan);
++ 	/* There is little incentive to try to undo the removal of PVID (if it
++diff --git a/drivers/net/dsa/realtek/rtl8365mb_vlan.c b/drivers/net/dsa/realtek/rtl8365mb_vlan.c
++index 58948e76f..43e0efd8e 100644
++--- a/drivers/net/dsa/realtek/rtl8365mb_vlan.c
+++++ b/drivers/net/dsa/realtek/rtl8365mb_vlan.c
++@@ -42,7 +42,8 @@
++  *    may be useful for ACL rules which specify alternative forwarding
++  *    decisions.
++  *
++- * VLANMC index 0 is reserved as a neutral PVID, used for standalone ports.
+++ * VLANMC index 0 is reserved as a neutral PVID, used for standalone ports and
+++ * for the ports of a VLAN-unaware bridge.
++  *
++  */
++ 
++@@ -892,6 +893,7 @@ int rtl8365mb_vlan_pvid_port_set(struct dsa_switch *ds, int port, u16 vid,
++  * @ds: dsa switch instance
++  * @port: port index
++  * @vid:  VLAN VID for PVID
+++ * @vlan_filtering: whether the port filters VLANs once the PVID is cleared
++  *
++  * Resets the target port's hardware PVID allocation to 0. Cleans up and frees
++  * the associated VLANMC entry if no other ports are referencing it.
++@@ -900,7 +902,8 @@ int rtl8365mb_vlan_pvid_port_set(struct dsa_switch *ds, int port, u16 vid,
++  * Takes and releases &priv->map_lock.
++  * Return: 0 on success, or a negative error code on failure.
++  */
++-int rtl8365mb_vlan_pvid_port_clear(struct dsa_switch *ds, int port, u16 vid)
+++int rtl8365mb_vlan_pvid_port_clear(struct dsa_switch *ds, int port, u16 vid,
+++				   bool vlan_filtering)
++ {
++ 	enum rtl8365mb_frame_ingress accepted_frame, prev_accepted_frame;
++ 	struct realtek_priv *priv = ds->priv;
++@@ -935,7 +938,7 @@ int rtl8365mb_vlan_pvid_port_clear(struct dsa_switch *ds, int port, u16 vid)
++ 	/* Changing accept frame is what really removes PVID. But only do
++ 	 * that if we are filtering vlan
++ 	 */
++-	if (dsa_port_is_vlan_filtering(dsa_to_port(ds, port))) {
+++	if (vlan_filtering) {
++ 		accepted_frame = RTL8365MB_FRAME_TYPE_TAGGED_ONLY;
++ 
++ 		ret = rtl8365mb_vlan_port_set_framefilter(priv, port,
++diff --git a/drivers/net/dsa/realtek/rtl8365mb_vlan.h b/drivers/net/dsa/realtek/rtl8365mb_vlan.h
++index 809034009..515b2e591 100644
++--- a/drivers/net/dsa/realtek/rtl8365mb_vlan.h
+++++ b/drivers/net/dsa/realtek/rtl8365mb_vlan.h
++@@ -36,5 +36,6 @@ int rtl8365mb_vlan_4k_port_del(struct dsa_switch *ds, int port,
++ 			       const struct switchdev_obj_port_vlan *vlan);
++ int rtl8365mb_vlan_pvid_port_set(struct dsa_switch *ds, int port, u16 vid,
++ 				 struct netlink_ext_ack *extack);
++-int rtl8365mb_vlan_pvid_port_clear(struct dsa_switch *ds, int port, u16 vid);
+++int rtl8365mb_vlan_pvid_port_clear(struct dsa_switch *ds, int port, u16 vid,
+++				   bool vlan_filtering);
++ #endif /* _REALTEK_RTL8365MB_VLAN_H */
++-- 
++2.56.0
++
++
+--- a/target/linux/qualcommax/files/drivers/net/ethernet/stmicro/stmmac/dwmac-ipq5018.c
++++ b/target/linux/qualcommax/files/drivers/net/ethernet/stmicro/stmmac/dwmac-ipq5018.c
+@@ -8,6 +8,7 @@
+ #include <linux/clk.h>
+ #include <linux/of_mdio.h>
+ #include <linux/pcs/pcs.h>
++#include <linux/pcs/pcs-qca-uniphy.h>
+ #include <linux/phy/phy.h>
+ #include <linux/platform_device.h>
+ #include <linux/reset.h>
+@@ -85,6 +86,11 @@
+ 	}
+ 
+ 	priv->hw->phylink_pcs = pcs;
++
++	/* phylink retries at open if early programming failed. */
++	ret = qca_uniphy_pcs_preconfig(pcs, priv->plat->phy_interface);
++	if (ret)
++		dev_warn(priv->device, "failed to preconfigure PCS: %d\n", ret);
+ 
+ 	return 0;
+ }
+--- a/target/linux/qualcommax/files/drivers/net/pcs/pcs-qca-uniphy.c
++++ b/target/linux/qualcommax/files/drivers/net/pcs/pcs-qca-uniphy.c
+@@ -462,19 +462,16 @@
+ 	       !phylink_expects_phy(pcs->phylink);
+ }
+ 
+-static int qca_uniphy_pcs_config_mode(struct phylink_pcs *pcs,
+-				      unsigned int neg_mode,
+-				      phy_interface_t interface,
+-				      const unsigned long *advertising,
+-				      bool permit_pause_to_mac)
+-{
+-	struct qca_uniphy_pcs *upcs = to_qca_uniphy_pcs(pcs);
++/* A negative force value preserves the channel's current force bit. */
++static int __qca_uniphy_config_mode(struct qca_uniphy_pcs *upcs,
++				    phy_interface_t interface, int force)
++{
+ 	struct qca_uniphy *uniphy = upcs->uniphy;
+ 	u32 misc2_phy_mode, mode_ctrl, val;
+ 	int ret;
+ 
+-	dev_dbg(uniphy->dev, "Configuring PCS: chan=%d, interface=%s, neg_mode=0x%x\n",
+-		upcs->channel, phy_modes(interface), neg_mode);
++	dev_dbg(uniphy->dev, "Configuring PCS: chan=%d, interface=%s, force=%d\n",
++		upcs->channel, phy_modes(interface), force);
+ 
+ 	/* Every channel of the instance calls this with its own phylink state
+ 	 * mutex, so nothing else keeps two of them out of the sequence below.
+@@ -533,12 +530,11 @@
+ 	/* The XPCS modes drive the channel from the XPCS and never read the
+ 	 * force bit.
+ 	 */
+-	if (mode_ctrl != UNIPHY_XPCS_MODE) {
++	if (mode_ctrl != UNIPHY_XPCS_MODE && force >= 0) {
+ 		ret = regmap_update_bits(uniphy->regmap,
+ 					 UNIPHY_CH_CTRL(upcs->channel),
+ 					 UNIPHY_CH_FORCE_MODE,
+-					 uniphy_ch_forced(pcs, neg_mode) ?
+-					 UNIPHY_CH_FORCE_MODE : 0);
++					 force ? UNIPHY_CH_FORCE_MODE : 0);
+ 		if (ret)
+ 			return ret;
+ 	}
+@@ -664,6 +660,18 @@
+ 		upcs->clks_enabled = true;
+ 
+ 	return ret;
++}
++
++static int qca_uniphy_pcs_config_mode(struct phylink_pcs *pcs,
++				      unsigned int neg_mode,
++				      phy_interface_t interface,
++				      const unsigned long *advertising,
++				      bool permit_pause_to_mac)
++{
++	struct qca_uniphy_pcs *upcs = to_qca_uniphy_pcs(pcs);
++
++	return __qca_uniphy_config_mode(upcs, interface,
++					uniphy_ch_forced(pcs, neg_mode));
+ }
+ 
+ static int qca_uniphy_pcs_config_usxgmii(struct phylink_pcs *pcs,
+@@ -961,6 +969,26 @@
+ 	.pcs_an_restart = qca_uniphy_pcs_an_restart,
+ };
+ 
++/* Configure the SoC end before a fixed-link switch trains its SerDes. */
++int qca_uniphy_pcs_preconfig(struct phylink_pcs *pcs, phy_interface_t interface)
++{
++	struct qca_uniphy_pcs *upcs;
++
++	if (pcs->ops != &qca_uniphy_pcs_ops)
++		return -EINVAL;
++
++	upcs = to_qca_uniphy_pcs(pcs);
++	switch (interface) {
++	case PHY_INTERFACE_MODE_SGMII:
++	case PHY_INTERFACE_MODE_1000BASEX:
++	case PHY_INTERFACE_MODE_2500BASEX:
++		return __qca_uniphy_config_mode(upcs, interface, -1);
++	default:
++		return 0;
++	}
++}
++EXPORT_SYMBOL_GPL(qca_uniphy_pcs_preconfig);
++
+ static const struct of_device_id qca_uniphy_of_match[] = {
+ 	{ .compatible = "qualcomm,ipq5018-uniphy", .data = &ipq5018_data },
+ 	{ .compatible = "qualcomm,ipq6018-uniphy", .data = &ipq6018_data },
+--- a/target/linux/qualcommax/files/include/linux/pcs/pcs-qca-uniphy.h
++++ b/target/linux/qualcommax/files/include/linux/pcs/pcs-qca-uniphy.h
+@@ -155,6 +155,8 @@
+ 	phy_interface_t interface;
+ };
+ 
++int qca_uniphy_pcs_preconfig(struct phylink_pcs *pcs, phy_interface_t interface);
++
+ #define port_rx_clk_idx(upcs)	((upcs)->channel * 2) + 2
+ #define port_tx_clk_idx(upcs)	(((upcs)->channel * 2) + 1) + 2
+ /* The pair is adjacent, so the bulk ops can take it from the rx index */
+--- /dev/null
++++ b/target/linux/qualcommax/patches-6.18/0819-remoteproc-qcom_q6v5_mpd-fix-userpd-array-overflow.patch
+@@ -0,0 +1,50 @@
++From: Adriel Santos <adriel.turox@gmail.com>
++Subject: [PATCH] remoteproc: qcom_q6v5_mpd: fix user PD array overflow
++
++qcom_get_pd_asid() derives the asid from the PD's spawn bit as bit / 8,
++so on IPQ5018 it returns 1, 2 and 3 for pd-1, pd-2 and pd-3 - never 0.
++q6_register_userpd() then stores each one at wcss->upd[pd_asid], but the
++array only has MAX_UPD (3) entries, so registering pd-3 writes one
++pointer past its end.
++
++The array is currently the last member of struct q6_wcss, so the write
++lands in slack space after the allocation and nothing visibly breaks.
++It corrupts whatever is placed after it instead, which makes any later
++addition to the structure fail in ways that have nothing to do with the
++change that exposed it - found by adding a work_struct there, whose
++->data the overflow clobbered so that schedule_work() silently did
++nothing.
++
++Size the array to hold asid MAX_UPD and reject an out-of-range asid
++instead of scribbling past the end.
++
++Signed-off-by: Adriel Santos <adriel.turox@gmail.com>
++---
++--- a/drivers/remoteproc/qcom_q6v5_mpd.c
++@@ -86,7 +86,11 @@
++ 	int num_clks;
++ 	const struct wcss_data *desc;
++ 	const char **firmware;
++-	struct userpd *upd[MAX_UPD];
+++	/*
+++	 * Indexed by pd_asid, which qcom_get_pd_asid() derives from the PD's
+++	 * spawn bit and which therefore runs 1..MAX_UPD, not 0..MAX_UPD-1.
+++	 */
+++	struct userpd *upd[MAX_UPD + 1];
++ };
++ 
++ struct userpd {
++@@ -744,6 +748,13 @@
++ 	if (ret)
++ 		goto free_rproc;
++ 
+++	if (upd->pd_asid >= ARRAY_SIZE(wcss->upd)) {
+++		dev_err(wcss->dev, "%s: pd asid %u out of range\n",
+++			userpd_np->name, upd->pd_asid);
+++		ret = -ERANGE;
+++		goto free_rproc;
+++	}
+++
++ 	wcss->upd[upd->pd_asid] = upd;
++ 	platform_set_drvdata(userpd_pdev, rproc);
++ 	qcom_add_ssr_subdev(rproc, &upd->ssr_subdev, userpd_pdev->name);
+--- /dev/null
++++ b/target/linux/qualcommax/patches-6.18/0821-remoteproc-qcom_q6v5_mpd-tear-down-user-pd-when-root-pd-is-dead.patch
+@@ -0,0 +1,48 @@
++From: Adriel Santos <adriel.turox@gmail.com>
++Subject: [PATCH] remoteproc: qcom_q6v5_mpd: tear down user PD when root PD is dead
++
++A fatal error in the root PD leaves the Q6 firmware gone while the user
++PDs still read RPROC_RUNNING. wcss_pd_stop() then still issues the SMP2P
++stop request, whose ack can only come from the firmware that just died,
++so it times out and the error return aborts the teardown before the MSA
++unlock and before rproc_shutdown() drops the root PD's power refcount.
++
++The root PD is consequently pinned forever: its recovery rproc_start()
++fails with -ETIMEDOUT, both radios stay dead, and only a reboot brings
++them back. Reproduced on IPQ5018 (2.4 GHz internal + QCN6122 5 GHz) with
++"echo assert > .../simulate_fw_crash": the stop write returns -ETIMEDOUT
++after 5 s and the user PD state stays "running".
++
++Skip the handshake when the root PD is crashed or offline and tear the
++user PD down locally; the user PD's firmware is dead in that case
++anyway. Behaviour is unchanged whenever the root PD is alive, which is
++every normal stop: with several user PDs booted the root PD only leaves
++RPROC_RUNNING once the last of them has already been torn down.
++
++Signed-off-by: Adriel Santos <adriel.turox@gmail.com>
++---
++--- a/drivers/remoteproc/qcom_q6v5_mpd.c
++@@ -242,9 +242,22 @@
++ 	struct rproc *rpd_rproc = dev_get_drvdata(upd->dev->parent);
++ 	struct q6_wcss *wcss = rpd_rproc->priv;
++ 	u32 pasid = (upd->pd_asid << 8) | UPD_SWID;
+++	bool rootpd_dead = rpd_rproc->state == RPROC_CRASHED ||
+++			   rpd_rproc->state == RPROC_OFFLINE;
++ 	int ret;
++ 
++-	if (rproc->state != RPROC_CRASHED && upd->q6.stop_bit) {
+++	/*
+++	 * Stopping a user PD is an SMP2P handshake answered by the Q6 firmware.
+++	 * If the *root* PD has taken a fatal error the firmware is already gone,
+++	 * so the stop-ack can never arrive: qcom_q6v5_request_stop() only burns
+++	 * its timeout and the error return below aborts the teardown before the
+++	 * MSA unlock and the rproc_shutdown() that drops the root PD's power
+++	 * refcount. The root PD can then never be restarted -- rproc_start()
+++	 * fails with -ETIMEDOUT for as long as the box is up -- and the only way
+++	 * to get the radios back is a reboot. The user PD's firmware is dead
+++	 * either way, so skip the handshake and tear it down locally.
+++	 */
+++	if (rproc->state != RPROC_CRASHED && !rootpd_dead && upd->q6.stop_bit) {
++ 		ret = qcom_q6v5_request_stop(&upd->q6, NULL);
++ 		if (ret) {
++ 			dev_err(upd->dev, "pd not stopped\n");
+--- /dev/null
++++ b/target/linux/qualcommax/patches-6.18/0822-remoteproc-qcom_q6v5_mpd-unwind-a-failed-root-pd-start.patch
+@@ -0,0 +1,57 @@
++From: Adriel Santos <adriel.turox@gmail.com>
++Subject: [PATCH] remoteproc: qcom_q6v5_mpd: unwind a failed root PD start
++
++q6_wcss_start() leaves everything it set up behind when it fails. On the
++authenticate-and-reset error path it returns without unpreparing, and on
++the start timeout it returns having neither shut the peripheral back down
++nor unprepared. The peripheral is then left authenticated-and-reset in
++TZ with no matching qcom_scm_pas_shutdown(), and the qcom_q6v5 context
++still reads as prepared - running == true and the handover IRQ still
++enabled, which is where the "Unbalanced enable for IRQ" warning on the
++next attempt comes from.
++
++Every later start therefore begins from the state the previous failure
++left, so a restart that fails once fails identically forever, and the
++repetition says nothing about the hardware.
++
++qcom_q6v5_wcss_sec.c, the driver that replaced this one upstream, routes
++every error path in wcss_sec_start() through a single unprepare label.
++Do the same here, and shut the peripheral down again on the timeout so
++the next authenticate starts from a clean slate.
++
++While here, take the start timeout from 5 to 10 seconds, matching the
++vendor driver.
++
++Signed-off-by: Adriel Santos <adriel.turox@gmail.com>
++---
++--- a/drivers/remoteproc/qcom_q6v5_mpd.c
++@@ -134,13 +134,25 @@
++ 	ret = qcom_scm_pas_auth_and_reset(desc->pasid);
++ 	if (ret) {
++ 		dev_err(wcss->dev, "wcss_reset failed\n");
++-		return ret;
+++		goto unprepare;
++ 	}
++ 
++-	ret = qcom_q6v5_wait_for_start(&wcss->q6, 5 * HZ);
++-	if (ret == -ETIMEDOUT)
++-		dev_err(wcss->dev, "start timed out\n");
+++	ret = qcom_q6v5_wait_for_start(&wcss->q6, 10 * HZ);
+++	if (ret) {
+++		if (ret == -ETIMEDOUT)
+++			dev_err(wcss->dev, "start timed out\n");
+++		/*
+++		 * Undo the authenticate-and-reset, or the peripheral stays
+++		 * held in TZ and every later attempt inherits this failure.
+++		 */
+++		qcom_scm_pas_shutdown(desc->pasid);
+++		goto unprepare;
+++	}
+++
+++	return 0;
++ 
+++unprepare:
+++	qcom_q6v5_unprepare(&wcss->q6);
++ 	return ret;
++ }
++ 
+--- /dev/null
++++ b/target/linux/qualcommax/patches-6.18/0918-soc-qcom-smp2p-clear-cached-inbound-values-on-restart.patch
+@@ -0,0 +1,142 @@
++From: Adriel Santos <adriel.turox@gmail.com>
++Subject: [PATCH] soc: qcom: clear SMP2P cached values before Q6 restart
++
++Backport from bc2c2a4; serialize instance lifetime and cached values.
++The remote processor must be held in reset while the cache is cleared.
++
++--- a/drivers/soc/qcom/smp2p.c
+++++ b/drivers/soc/qcom/smp2p.c
++@@ -13,6 +13,7 @@
++ #include <linux/mailbox_client.h>
++ #include <linux/mfd/syscon.h>
++ #include <linux/module.h>
+++#include <linux/mutex.h>
++ #include <linux/platform_device.h>
++ #include <linux/pm_wakeirq.h>
++ #include <linux/regmap.h>
++@@ -160,8 +161,45 @@
++ 	struct list_head inbound;
++ 	struct list_head outbound;
++ 
+++	struct list_head node;
+++
++ 	bool need_ssr_ack;
++ };
+++
+++static LIST_HEAD(smp2p_instances);
+++static DEFINE_MUTEX(smp2p_instances_lock);
+++
+++/**
+++ * qcom_smp2p_clear_last_value() - forget the cached inbound values of an edge
+++ * @remote_pid:	processor id of the remote end
+++ *
+++ * qcom_smp2p_notify_in() raises an interrupt only for the bits that changed
+++ * since the previous notification, but the SMEM items outlive a remote
+++ * processor's shutdown. A remote that reboots and republishes a value it had
+++ * already published therefore produces no edge at all, and whoever waits on
+++ * that bit waits forever. Call this while the remote is held in reset so that
+++ * its next publish is seen as a change.
+++ */
+++void qcom_smp2p_clear_last_value(unsigned int remote_pid)
+++{
+++	struct qcom_smp2p *smp2p;
+++	struct smp2p_entry *entry;
+++	unsigned long flags;
+++
+++	mutex_lock(&smp2p_instances_lock);
+++	list_for_each_entry(smp2p, &smp2p_instances, node) {
+++		if (smp2p->remote_pid != remote_pid)
+++			continue;
+++
+++		list_for_each_entry(entry, &smp2p->inbound, node) {
+++			spin_lock_irqsave(&entry->lock, flags);
+++			entry->last_value = 0;
+++			spin_unlock_irqrestore(&entry->lock, flags);
+++		}
+++	}
+++	mutex_unlock(&smp2p_instances_lock);
+++}
+++EXPORT_SYMBOL_GPL(qcom_smp2p_clear_last_value);
++ 
++ #define CREATE_TRACE_POINTS
++ #include "trace-smp2p.h"
++@@ -226,6 +264,7 @@
++ 
++ static void qcom_smp2p_notify_in(struct qcom_smp2p *smp2p)
++ {
+++	unsigned long flags;
++ 	struct smp2p_smem_item *in;
++ 	struct smp2p_entry *entry;
++ 	int irq_pin;
++@@ -254,10 +293,12 @@
++ 		if (!entry->value)
++ 			continue;
++ 
+++		spin_lock_irqsave(&entry->lock, flags);
++ 		val = readl(entry->value);
++ 
++ 		status = val ^ entry->last_value;
++ 		entry->last_value = val;
+++		spin_unlock_irqrestore(&entry->lock, flags);
++ 
++ 		trace_smp2p_notify_in(entry, status, val);
++ 
++@@ -648,6 +689,10 @@
++ 	if (ret)
++ 		goto set_wake_irq_fail;
++ 
+++	mutex_lock(&smp2p_instances_lock);
+++	list_add(&smp2p->node, &smp2p_instances);
+++	mutex_unlock(&smp2p_instances_lock);
+++
++ 	return 0;
++ 
++ set_wake_irq_fail:
++@@ -676,6 +721,10 @@
++ {
++ 	struct qcom_smp2p *smp2p = platform_get_drvdata(pdev);
++ 	struct smp2p_entry *entry;
+++
+++	mutex_lock(&smp2p_instances_lock);
+++	list_del(&smp2p->node);
+++	mutex_unlock(&smp2p_instances_lock);
++ 
++ 	dev_pm_clear_wake_irq(&pdev->dev);
++ 
++--- a/include/linux/soc/qcom/smem_state.h
+++++ b/include/linux/soc/qcom/smem_state.h
++@@ -59,4 +59,16 @@
++ 
++ #endif
++ 
+++#if IS_ENABLED(CONFIG_QCOM_SMP2P)
+++
+++void qcom_smp2p_clear_last_value(unsigned int remote_pid);
+++
+++#else
+++
+++static inline void qcom_smp2p_clear_last_value(unsigned int remote_pid)
+++{
+++}
+++
++ #endif
+++
+++#endif
++--- a/drivers/remoteproc/qcom_q6v5_mpd.c
+++++ b/drivers/remoteproc/qcom_q6v5_mpd.c
++@@ -127,6 +127,15 @@
++ 	const struct wcss_data *desc = wcss->desc;
++ 
++ 	qcom_q6v5_prepare(&wcss->q6);
+++
+++	/*
+++	 * The Q6 is held in reset here, so nothing races this. Its SMEM items
+++	 * survived the shutdown and it is about to republish the same ready
+++	 * bit it published on the previous boot, which smp2p would see as "no
+++	 * change" and swallow -- leaving the wait below to time out on a
+++	 * processor that actually came up.
+++	 */
+++	qcom_smp2p_clear_last_value(REMOTE_PID);
++ 
++ 	ret = qcom_scm_pas_auth_and_reset(desc->pasid);
++ 	if (ret) {
+--- /dev/null
++++ b/target/linux/qualcommax/patches-6.18/0919-remoteproc-qcom-q6-mpd-balance-resource-lifetimes.patch
+@@ -0,0 +1,297 @@
++Subject: [PATCH] remoteproc: qcom_q6v5_mpd: balance failure and remove lifetimes
++
++Release rproc objects through their API, group devm IRQ/state resources so
++callbacks cannot outlive rproc private memory, unregister child devices,
++unwind clocks/subdevices and balance root boot references on load/start
++failure as well as normal shutdown. Validate user PD indices before add.
++Do not drop a borrowed device-tree node or return success for ENOMEM.
++
++--- a/drivers/remoteproc/qcom_q6v5_mpd.c
+++++ b/drivers/remoteproc/qcom_q6v5_mpd.c
++@@ -98,6 +98,7 @@
++ 	struct device *dev;
++ 	struct qcom_rproc_ssr ssr_subdev;
++ 	struct qcom_q6v5 q6;
+++	bool rootpd_booted;
++ };
++ 
++ struct wcss_data {
++@@ -304,8 +305,6 @@
++ 		return ret;
++ 	}
++ 
++-	rproc_shutdown(rpd_rproc);
++-
++ 	return 0;
++ }
++ 
++@@ -390,7 +389,7 @@
++ 	bootargs_arr = kzalloc(cnt, GFP_KERNEL);
++ 	if (!bootargs_arr) {
++ 		dev_err(wcss->dev, "failed to allocate memory\n");
++-		return PTR_ERR(bootargs_arr);
+++		return -ENOMEM;
++ 	}
++ 
++ 	for (i = 0; i < cnt; i++) {
++@@ -407,7 +406,6 @@
++ 	memcpy_toio(ptr, bootargs_arr, cnt);
++ 	ptr += (cnt);
++ 
++-	of_node_put(np);
++ 	kfree(bootargs_arr);
++ 	cnt = 0;
++ 
++@@ -543,9 +541,14 @@
++ 	struct q6_wcss *wcss = rpd_rproc->priv;
++ 	int ret;
++ 
+++	/* A previous failed shutdown must not acquire a second reference. */
+++	if (upd->rootpd_booted)
+++		return -EBUSY;
+++
++ 	ret = rproc_boot(rpd_rproc);
++ 	if (ret)
++ 		return ret;
+++	upd->rootpd_booted = true;
++ 
++ 	return qcom_mdt_load_pd_seg(upd->dev, fw, rproc->firmware,
++ 			     wcss->desc->pasid, upd->pd_asid, wcss->mem_region,
++@@ -553,6 +556,23 @@
++ 			     NULL);
++ }
++ 
+++/* Runs after normal shutdown and after a failed firmware load/start. */
+++static int wcss_pd_unprepare(struct rproc *rproc)
+++{
+++	struct userpd *upd = rproc->priv;
+++	struct rproc *root = dev_get_drvdata(upd->dev->parent);
+++	int ret;
+++
+++	if (!upd->rootpd_booted)
+++		return 0;
+++
+++	ret = rproc_shutdown(root);
+++	if (!ret)
+++		upd->rootpd_booted = false;
+++
+++	return ret;
+++}
+++
++ static unsigned long q6_wcss_panic(struct rproc *rproc)
++ {
++ 	struct q6_wcss *wcss = rproc->priv;
++@@ -561,6 +581,7 @@
++ }
++ 
++ static const struct rproc_ops wcss_ops = {
+++	.unprepare = wcss_pd_unprepare,
++ 	.start = wcss_pd_start,
++ 	.stop = wcss_pd_stop,
++ 	.load = wcss_pd_load,
++@@ -645,7 +666,7 @@
++ 	struct qcom_smem_state *tmp_state;
++ 	unsigned  bit;
++ 
++-	tmp_state = qcom_smem_state_get(&pdev->dev, int_name, &bit);
+++	tmp_state = devm_qcom_smem_state_get(&pdev->dev, int_name, &bit);
++ 	if (IS_ERR(tmp_state))
++ 		return dev_err_probe(&pdev->dev, PTR_ERR(tmp_state),
++ 				     "failed to acquire %s state\n", int_name);
++@@ -713,17 +734,25 @@
++ 
++ static void q6_release_resources(struct q6_wcss *wcss)
++ {
+++	struct platform_device *pdev;
++ 	struct userpd *upd;
+++	struct rproc *rproc;
++ 	int i;
++ 
++-	/* Release userpd resources */
++ 	for (i = 0; i < ARRAY_SIZE(wcss->upd); i++) {
++ 		upd = wcss->upd[i];
++ 		if (!upd)
++ 			continue;
++ 
++-		rproc_del(upd->q6.rproc);
++-		rproc_free(upd->q6.rproc);
+++		rproc = upd->q6.rproc;
+++		pdev = to_platform_device(upd->dev);
+++		rproc_del(rproc);
+++		qcom_remove_ssr_subdev(rproc, &upd->ssr_subdev);
+++		devres_release_group(&pdev->dev, rproc);
+++		platform_set_drvdata(pdev, NULL);
+++		wcss->upd[i] = NULL;
+++		rproc_free(rproc);
+++		platform_device_unregister(pdev);
++ 	}
++ }
++ 
++@@ -761,11 +790,14 @@
++ 				     "failed to create %s platform device\n",
++ 				     userpd_np->name);
++ 
++-	userpd_pdev->dev.driver = wcss->dev->driver;
++ 	rproc = rproc_alloc(&userpd_pdev->dev, userpd_pdev->name, &wcss_ops,
++ 			    firmware_name, sizeof(*upd));
++ 	if (!rproc) {
++ 		ret = -ENOMEM;
+++		goto unregister_device;
+++	}
+++	if (!devres_open_group(&userpd_pdev->dev, rproc, GFP_KERNEL)) {
+++		ret = -ENOMEM;
++ 		goto free_rproc;
++ 	}
++ 
++@@ -775,27 +807,33 @@
++ 	ret = init_irq(&upd->q6, userpd_pdev, rproc,
++ 		       WCSS_CRASH_REASON, NULL, NULL);
++ 	if (ret)
++-		goto free_rproc;
+++		goto release_group;
+++
+++	if (!upd->pd_asid || upd->pd_asid >= ARRAY_SIZE(wcss->upd) ||
+++	    wcss->upd[upd->pd_asid]) {
+++		ret = dev_err_probe(wcss->dev, -EINVAL,
+++				    "%s: invalid or duplicate pd asid %u\n",
+++				    userpd_np->name, upd->pd_asid);
+++		goto release_group;
+++	}
++ 
++ 	rproc->auto_boot = false;
++ 	ret = rproc_add(rproc);
++ 	if (ret)
++-		goto free_rproc;
++-
++-	if (upd->pd_asid >= ARRAY_SIZE(wcss->upd)) {
++-		dev_err(wcss->dev, "%s: pd asid %u out of range\n",
++-			userpd_np->name, upd->pd_asid);
++-		ret = -ERANGE;
++-		goto free_rproc;
++-	}
+++		goto release_group;
++ 
++ 	wcss->upd[upd->pd_asid] = upd;
++ 	platform_set_drvdata(userpd_pdev, rproc);
++ 	qcom_add_ssr_subdev(rproc, &upd->ssr_subdev, userpd_pdev->name);
++-	return 0;
++-
+++	devres_close_group(&userpd_pdev->dev, rproc);
+++	return 0;
+++
+++release_group:
+++	devres_release_group(&userpd_pdev->dev, rproc);
++ free_rproc:
++-	kfree(rproc);
+++	rproc_free(rproc);
+++unregister_device:
+++	platform_device_unregister(userpd_pdev);
++ 	return ret;
++ }
++ 
++@@ -827,25 +865,32 @@
++ 	wcss->dev = &pdev->dev;
++ 	wcss->desc = of_device_get_match_data(&pdev->dev);
++ 	wcss->firmware = firmware;
+++	if (!devres_open_group(&pdev->dev, rproc, GFP_KERNEL)) {
+++		ret = -ENOMEM;
+++		goto free_rproc;
+++	}
++ 
++ 	ret = q6_alloc_memory_region(wcss);
++ 	if (ret)
++-		goto free_rproc;
+++		goto release_group;
++ 
++ 	wcss->num_clks = devm_clk_bulk_get_all(wcss->dev, &wcss->clks);
++-	if (wcss->num_clks < 0)
++-		return dev_err_probe(wcss->dev, wcss->num_clks,
++-				     "failed to acquire clocks\n");
+++	if (wcss->num_clks < 0) {
+++		ret = dev_err_probe(wcss->dev, wcss->num_clks,
+++				    "failed to acquire clocks\n");
+++		goto release_group;
+++	}
++ 
++ 	ret = clk_bulk_prepare_enable(wcss->num_clks, wcss->clks);
++-	if (ret)
++-		return dev_err_probe(wcss->dev, ret,
++-				     "failed to enable clocks\n");
+++	if (ret) {
+++		dev_err_probe(wcss->dev, ret, "failed to enable clocks\n");
+++		goto release_group;
+++	}
++ 
++ 	ret = qcom_q6v5_init(&wcss->q6, pdev, rproc,
++ 			     WCSS_CRASH_REASON, NULL, NULL);
++ 	if (ret)
++-		goto free_rproc;
+++		goto disable_clks;
++ 
++ 	qcom_add_glink_subdev(rproc, &wcss->glink_subdev, "q6wcss");
++ 	qcom_add_ssr_subdev(rproc, &wcss->ssr_subdev, "q6wcss");
++@@ -853,26 +898,36 @@
++ 	rproc->auto_boot = false;
++ 	ret = rproc_add(rproc);
++ 	if (ret)
++-		goto free_rproc;
+++		goto remove_subdevs;
++ 
++ 	platform_set_drvdata(pdev, rproc);
++-
++-	/* Iterate over userpd child's and register with rproc */
++ 	for_each_available_child_of_node(pdev->dev.of_node, userpd_np) {
++ 		ret = q6_register_userpd(wcss, userpd_np);
++ 		if (ret) {
++-			/* release resources of successfully allocated userpd rproc's */
++-			q6_release_resources(wcss);
++-			return dev_err_probe(&pdev->dev, ret,
++-					     "Failed to register userpd(%s)\n",
++-					     userpd_np->name);
+++			dev_err_probe(&pdev->dev, ret,
+++				      "Failed to register userpd(%s)\n",
+++				      userpd_np->name);
+++			of_node_put(userpd_np);
+++			goto unregister_rproc;
++ 		}
++ 	}
++-	return 0;
++-
+++	devres_close_group(&pdev->dev, rproc);
+++	return 0;
+++
+++unregister_rproc:
+++	q6_release_resources(wcss);
+++	rproc_del(rproc);
+++	platform_set_drvdata(pdev, NULL);
+++remove_subdevs:
+++	qcom_remove_ssr_subdev(rproc, &wcss->ssr_subdev);
+++	qcom_remove_glink_subdev(rproc, &wcss->glink_subdev);
+++	qcom_q6v5_deinit(&wcss->q6);
+++disable_clks:
+++	clk_bulk_disable_unprepare(wcss->num_clks, wcss->clks);
+++release_group:
+++	devres_release_group(&pdev->dev, rproc);
++ free_rproc:
++ 	rproc_free(rproc);
++-
++ 	return ret;
++ }
++ 
++@@ -881,9 +936,14 @@
++ 	struct rproc *rproc = platform_get_drvdata(pdev);
++ 	struct q6_wcss *wcss = rproc->priv;
++ 
+++	q6_release_resources(wcss);
+++	rproc_del(rproc);
+++	qcom_remove_ssr_subdev(rproc, &wcss->ssr_subdev);
+++	qcom_remove_glink_subdev(rproc, &wcss->glink_subdev);
++ 	qcom_q6v5_deinit(&wcss->q6);
++-
++-	rproc_del(rproc);
+++	clk_bulk_disable_unprepare(wcss->num_clks, wcss->clks);
+++	devres_release_group(&pdev->dev, rproc);
+++	platform_set_drvdata(pdev, NULL);
++ 	rproc_free(rproc);
++ }
++ 

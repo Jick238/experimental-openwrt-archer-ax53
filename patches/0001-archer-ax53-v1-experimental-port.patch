@@ -1,65 +1,6 @@
-diff --git a/target/linux/qualcommax/image/ipq50xx.mk b/target/linux/qualcommax/image/ipq50xx.mk
-index 61113fd32b..2a7606bb25 100644
---- a/target/linux/qualcommax/image/ipq50xx.mk
-+++ b/target/linux/qualcommax/image/ipq50xx.mk
-@@ -226,6 +226,23 @@ endif
- endef
- TARGET_DEVICES += tplink_archer-ax55-v1
- 
-+define Device/tplink_archer-ax53-v1
-+	$(call Device/FitImageLzma)
-+	$(call Device/UbiFit)
-+	DEVICE_VENDOR := TP-Link
-+	DEVICE_MODEL := Archer AX53
-+	DEVICE_VARIANT := v1
-+	DEVICE_DTS := ipq5018-archer-ax53-v1
-+	DEVICE_DTS_CONFIG := config@mp02.1
-+	SOC := ipq5018
-+	BLOCKSIZE := 128k
-+	PAGESIZE := 2048
-+	IMAGE_SIZE := 43008k
-+	NAND_SIZE := 128m
-+	DEVICE_PACKAGES := -kmod-qca-nss-dp kmod-dsa-rtl8365mb
-+endef
-+TARGET_DEVICES += tplink_archer-ax53-v1
-+
- define Device/xiaomi_ipq50xx_ax_base
- 	$(call Device/FitImage)
- 	$(call Device/UbiFit)
-diff --git a/target/linux/qualcommax/ipq50xx/base-files/etc/board.d/02_network b/target/linux/qualcommax/ipq50xx/base-files/etc/board.d/02_network
-index 6c2907e4c2..b93f847ca6 100644
---- a/target/linux/qualcommax/ipq50xx/base-files/etc/board.d/02_network
-+++ b/target/linux/qualcommax/ipq50xx/base-files/etc/board.d/02_network
-@@ -7,6 +7,9 @@ ipq50xx_setup_interfaces()
- {
- 	local board="$1"
- 	case $board in
-+	tplink,archer-ax53-v1)
-+		ucidef_set_interface_lan "wan lan1 lan2 lan3 lan4"
-+		;;
- 	elecom,wrc-x3000gs2|\
- 	elecom,wrc-x3000gst2|\
- 	iodata,wn-dax3000gr|\
-diff --git a/target/linux/qualcommax/ipq50xx/base-files/lib/upgrade/platform.sh b/target/linux/qualcommax/ipq50xx/base-files/lib/upgrade/platform.sh
-index 009d729363..d9e4adf796 100644
---- a/target/linux/qualcommax/ipq50xx/base-files/lib/upgrade/platform.sh
-+++ b/target/linux/qualcommax/ipq50xx/base-files/lib/upgrade/platform.sh
-@@ -200,6 +200,10 @@ platform_do_upgrade() {
- 	glinet,gl-b3000)
- 		glinet_do_upgrade "$1"
- 		;;
-+	tplink,archer-ax53-v1)
-+		echo "Refusing unvalidated NAND sysupgrade on TP-Link Archer AX53 v1" >&2
-+		return 1
-+		;;
- 	linksys,mr5500|\
- 	linksys,mx2000|\
- 	linksys,mx5500|\
-diff --git a/target/linux/qualcommax/dts/ipq5018-archer-ax53-v1.dts b/target/linux/qualcommax/dts/ipq5018-archer-ax53-v1.dts
-new file mode 100644
 --- /dev/null
 +++ b/target/linux/qualcommax/dts/ipq5018-archer-ax53-v1.dts
-@@ -0,0 +1,372 @@
+@@ -0,0 +1,377 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later OR MIT
 +
 +/dts-v1/;
@@ -432,3 +373,59 @@ new file mode 100644
 +
 +	ieee80211-freq-limit = <5150000 5730000>;
 +};
++
++/* Acknowledge WCSS subsystem restarts on this board. */
++&wcss_smp2p_out {
++	qcom,smp2p-feature-ssr-ack;
++};
+--- a/target/linux/qualcommax/image/ipq50xx.mk
++++ b/target/linux/qualcommax/image/ipq50xx.mk
+@@ -226,6 +226,23 @@
+ endef
+ TARGET_DEVICES += tplink_archer-ax55-v1
+ 
++define Device/tplink_archer-ax53-v1
++	$(call Device/FitImageLzma)
++	$(call Device/UbiFit)
++	DEVICE_VENDOR := TP-Link
++	DEVICE_MODEL := Archer AX53
++	DEVICE_VARIANT := v1
++	DEVICE_DTS := ipq5018-archer-ax53-v1
++	DEVICE_DTS_CONFIG := config@mp02.1
++	SOC := ipq5018
++	BLOCKSIZE := 128k
++	PAGESIZE := 2048
++	IMAGE_SIZE := 43008k
++	NAND_SIZE := 128m
++	DEVICE_PACKAGES := -kmod-qca-nss-dp kmod-dsa-rtl8365mb
++endef
++TARGET_DEVICES += tplink_archer-ax53-v1
++
+ define Device/xiaomi_ipq50xx_ax_base
+ 	$(call Device/FitImage)
+ 	$(call Device/UbiFit)
+--- a/target/linux/qualcommax/ipq50xx/base-files/etc/board.d/02_network
++++ b/target/linux/qualcommax/ipq50xx/base-files/etc/board.d/02_network
+@@ -7,6 +7,9 @@
+ {
+ 	local board="$1"
+ 	case $board in
++	tplink,archer-ax53-v1)
++		ucidef_set_interface_lan "wan lan1 lan2 lan3 lan4"
++		;;
+ 	elecom,wrc-x3000gs2|\
+ 	elecom,wrc-x3000gst2|\
+ 	iodata,wn-dax3000gr|\
+--- a/target/linux/qualcommax/ipq50xx/base-files/lib/upgrade/platform.sh
++++ b/target/linux/qualcommax/ipq50xx/base-files/lib/upgrade/platform.sh
+@@ -200,6 +200,10 @@
+ 	glinet,gl-b3000)
+ 		glinet_do_upgrade "$1"
+ 		;;
++	tplink,archer-ax53-v1)
++		echo "Refusing unvalidated NAND sysupgrade on TP-Link Archer AX53 v1" >&2
++		return 1
++		;;
+ 	linksys,mr5500|\
+ 	linksys,mx2000|\
+ 	linksys,mx5500|\

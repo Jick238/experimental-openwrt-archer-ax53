@@ -22,6 +22,11 @@ while :; do
           /[Ee]rror|[Dd]rop|[Uu]nderflow/ {k=$1; sub(/:$/,"",k); if($2 ~ /^[0-9]+$/) print "ethernet."k,$2}
         ' >> "$STATE/current"
     fi
+    for port in wan lan1 lan2 lan3 lan4; do
+        ethtool -S "$port" 2>/dev/null | awk -v p="$port" '
+          /dot3InPauseFrames:|dot3OutPauseFrames:|dot3StatsFCSErrors:|ifOutDiscards:/ {k=$1; sub(/:$/,"",k); if($2 ~ /^[0-9]+$/) print "ethernet."p"."k,$2}
+        ' >> "$STATE/current"
+    done
     for radio in /sys/kernel/debug/ath11k/*; do
         [ -r "$radio/soc_dp_stats" ] || continue
         name=${radio##*/}

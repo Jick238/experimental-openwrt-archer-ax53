@@ -37,3 +37,10 @@ reductions, physical versus Linux-visible RAM, durable diagnostic telemetry,
 and the limitation of updating an early-loaded driver through overlay alone.
 Public documentation covers AX53/OpenWrt development and validation; personal
 network configuration and client-specific incidents are outside its scope.
+
+
+## 2026-11-19 — Integrated stability source and updated hardware observations
+
+Published the source stack built on 2026-11-12 and installed on one AX53 on 2026-11-14. Replaced obsolete SerDes/board-specific FDB approaches with early GMAC/UNIPHY and neutral-VLAN handling; added Q6/SMP2P lifetime/restart changes and wake-CE balancing while retaining experimental memory limits. Source reproduction checks cover20files.
+
+The full NAND image and matching early-boot modules were verified on the device. Failsafe configuration recovery was required; ordinary cold boot then succeeded. Both APs and HE client rates, LuCI and network probes were observed. Approximately25.5hours uptime without sampled OOM is documented, alongside nonzero error/discard/PAUSE counters. Warm reboot from the new kernel remains untested. See VALIDATION.md and KNOWN-ISSUES.md. No private device settings, firmware/calibration blobs or raw telemetry published.
